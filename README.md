@@ -17,10 +17,11 @@ A step-by-step guide to installing **Nemotron 3.5 Bolt (74B)** on an NVIDIA DGX 
 5. [Step 3: Download Nemotron 3.5](#step-3-download-nemotron-35)
 6. [Step 4: Verify the installation](#step-4-verify-the-installation)
 7. [Step 5: Start using it](#step-5-start-using-it)
-8. [Optional: Use Nemotron inside Claude Code](#optional-use-nemotron-inside-claude-code)
-9. [Optional: Keep the model loaded](#optional-keep-the-model-loaded)
-10. [Troubleshooting](#troubleshooting)
-11. [Quick reference](#quick-reference)
+8. [Optional: Web chat interface (Open WebUI)](#optional-web-chat-interface-open-webui)
+9. [Optional: Use Nemotron inside Claude Code](#optional-use-nemotron-inside-claude-code)
+10. [Optional: Keep the model loaded](#optional-keep-the-model-loaded)
+11. [Troubleshooting](#troubleshooting)
+12. [Quick reference](#quick-reference)
 
 ---
 
@@ -296,9 +297,94 @@ curl http://localhost:11434/api/chat -d '{
 }'
 ```
 
-### Option C: A web chat interface (optional)
+### Option C: Chat in a web page
 
-For a ChatGPT-style web page, tools such as **Open WebUI** can connect to `http://localhost:11434`. Docker is already available on the DGX Spark.
+For a ChatGPT-style chat page in your browser, see [Optional: Web chat interface (Open WebUI)](#optional-web-chat-interface-open-webui) below.
+
+---
+
+## Optional: Web chat interface (Open WebUI)
+
+**Open WebUI** is a free, ChatGPT-style chat page that connects to Ollama. You get saved chat history, image uploads, a model picker, and the model's visible "thinking", all running on your own machine.
+
+```
+Browser (http://localhost:3000)  →  Open WebUI (Docker)  →  Ollama (localhost:11434)  →  Nemotron 3.5
+```
+
+### Step 1: Install and start Open WebUI
+
+Docker comes preinstalled on the DGX Spark. Paste this as **one command** in a terminal:
+
+```bash
+docker run -d --name open-webui --network=host \
+  -e OLLAMA_BASE_URL=http://127.0.0.1:11434 \
+  -e HOST=127.0.0.1 -e PORT=3000 \
+  -v open-webui:/app/backend/data \
+  --restart unless-stopped \
+  ghcr.io/open-webui/open-webui:main
+```
+
+What each setting does:
+
+| Setting | Purpose |
+|---|---|
+| `--network=host` + `OLLAMA_BASE_URL=http://127.0.0.1:11434` | Lets Open WebUI reach Ollama, which by default only accepts connections from this machine |
+| `HOST=127.0.0.1` | 🔒 **Makes the chat page reachable from this computer only**, not by others on your network |
+| `PORT=3000` | The page is served at `http://localhost:3000` |
+| `-v open-webui:/app/backend/data` | Saves your accounts, chats, and settings so they survive restarts and updates |
+| `--restart unless-stopped` | Starts it automatically after a reboot |
+
+> ⏱️ **The first run takes about 5 minutes** to download Open WebUI (a few GB). The command returns to the prompt once it finishes. Follow the startup with:
+> ```bash
+> docker logs -f open-webui      # Ctrl + C to stop watching
+> ```
+
+> ⚠️ **Run it yourself in a regular terminal.** AI coding tools such as Claude Code may block themselves from starting a new background service on your behalf.
+
+### Step 2: Check that it's running
+
+```bash
+docker ps --filter name=open-webui --format '{{.Names}}: {{.Status}}'
+```
+
+Wait until it shows **`(healthy)`**. For the first minute or two it may show `(health: starting)` or even `(unhealthy)` while the app loads. That's normal, and it changes to `(healthy)` on its own.
+
+Optionally, confirm Open WebUI can see your models:
+
+```bash
+docker exec open-webui curl -s http://127.0.0.1:11434/api/tags | python3 -c 'import json,sys; print([m["name"] for m in json.load(sys.stdin)["models"]])'
+```
+
+`nemotron-3.5-bolt:latest` should be in the list.
+
+### Step 3: Open the chat page and create your account
+
+1. Open Firefox and go to **http://localhost:3000**.
+2. Click **Get started** and create an account.
+   - The **first account becomes the admin**.
+   - The account is stored **only on this machine**; nothing is sent to an outside service.
+3. Pick **`nemotron-3.5-bolt:latest`** from the model dropdown at the top left.
+4. Start chatting.
+
+### Tips
+
+- 🐢 **The first message is slow.** It can take 30–60 s while Nemotron loads into memory, and again after 5 minutes without use. To avoid that, see [Keep the model loaded](#optional-keep-the-model-loaded).
+- 🧠 **Thinking:** Nemotron's reasoning appears in a collapsible section above each answer.
+- 🖼️ **Images:** attach a picture with the **+** button in the message box and ask about it.
+- ⭐ **Default model:** you can set Nemotron as the default in the model selector so new chats start with it.
+- 🔁 **After a reboot**, Open WebUI starts automatically, so just open the page.
+
+### Managing Open WebUI
+
+| Task | Command |
+|---|---|
+| Stop it | `docker stop open-webui` |
+| Start it again | `docker start open-webui` |
+| See its logs | `docker logs -f open-webui` |
+| **Update** to a newer version | `docker pull ghcr.io/open-webui/open-webui:main`, then `docker rm -f open-webui`, then rerun the Step 1 command (chats and accounts are kept) |
+| **Remove completely** (deletes chats and accounts) | `docker rm -f open-webui && docker volume rm open-webui` |
+
+> 🔒 **Want to use it from another computer on your network?** Change `HOST=127.0.0.1` to `HOST=0.0.0.0`, then open `http://<spark-ip-address>:3000` from the other computer. Only do this on a network you trust, and use a strong admin password, because anyone who can reach the page can try to sign in.
 
 ---
 
@@ -449,6 +535,11 @@ ollama rm nemotron-3.5-bolt      # delete the model (frees ~24 GB)
 
 # Use inside Claude Code
 ollama launch claude --model nemotron-3.5-bolt
+
+# Web chat (Open WebUI): open http://localhost:3000
+docker start open-webui          # start
+docker stop open-webui           # stop
+docker logs -f open-webui        # logs
 
 # Service control
 systemctl status ollama
