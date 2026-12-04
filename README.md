@@ -10,6 +10,7 @@ A step-by-step guide to installing **Nemotron 3.5 Bolt (74B)** on an NVIDIA DGX 
 ## Contents
 
 1. [What you'll end up with](#1-what-youll-end-up-with)
+   - [Installed version details](#installed-version-details)
 2. [Requirements](#2-requirements)
 3. [Step 1: Check your system](#step-1-check-your-system)
 4. [Step 2: Install or upgrade Ollama](#step-2-install-or-upgrade-ollama)
@@ -35,6 +36,57 @@ A step-by-step guide to installing **Nemotron 3.5 Bolt (74B)** on an NVIDIA DGX 
 | **Memory use** | ~25 GB of the Spark's ~121 GB unified memory |
 
 > ℹ️ **About the size.** Ollama's default download is compressed to about 2 bits per weight (`IQ2_XXS`), which is how a 74B model fits in 24 GB. It works well for most tasks, but on very precise technical work it can make more mistakes than the full-precision model.
+
+### Installed version details
+
+The exact build used for this guide, as reported by `ollama show nemotron-3.5-bolt`:
+
+**Identity**
+
+| Field | Value |
+|---|---|
+| Ollama name | `nemotron-3.5-bolt:latest` |
+| Exact tag | `nemotron-3.5-bolt:74b-a9b-iq2` (the same file as `:latest` and `:74b-a9b`) |
+| Model ID | `d6d3deeca271` |
+| File format | GGUF, run by Ollama's llama.cpp engine |
+| Size on disk | 24 GB |
+| Minimum Ollama version | 0.40.5 |
+| License | OpenMDW License Agreement, version 1.1 (OpenMDW-1.1) |
+
+**Architecture**
+
+| Field | Value |
+|---|---|
+| Architecture | `nemotron_h_moe`, a hybrid Mamba-2 + attention mixture-of-experts |
+| Total parameters | 74.0B (74,042,720,848) |
+| Active parameters | ~9B per token |
+| Layers | 88 |
+| Experts | 496 routed experts + 1 shared expert; 9 routed experts used per token |
+| Embedding size | 4,096 |
+| Vocabulary | 131,072 tokens |
+| Context window | 262,144 tokens (256K) |
+| Quantization | `IQ2_XXS` (~2 bits per weight) |
+
+**Vision**
+
+| Field | Value |
+|---|---|
+| Projector | CLIP vision encoder, 842M parameters |
+
+**Built-in features and defaults**
+
+| Field | Value |
+|---|---|
+| Capabilities | completion, vision, tools, thinking |
+| Thinking levels | `false`, `true`, `medium` (default: `true`) |
+| Speculative decoding | Built-in draft model (DFlash) that guesses up to 7 tokens ahead to speed up generation |
+| Default sampling | `temperature 1`, `top_p 0.95` |
+
+> 💡 **Getting this exact version.** `latest` can point to a newer build in the future. To install this exact version, use the specific tag and check that the ID matches `d6d3deeca271`:
+> ```bash
+> ollama pull nemotron-3.5-bolt:74b-a9b-iq2
+> ollama list | grep nemotron-3.5-bolt
+> ```
 
 ---
 
