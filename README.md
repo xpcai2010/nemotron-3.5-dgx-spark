@@ -18,10 +18,11 @@ A step-by-step guide to installing **Nemotron 3.5 Bolt (74B)** on an NVIDIA DGX 
 6. [Step 4: Verify the installation](#step-4-verify-the-installation)
 7. [Step 5: Start using it](#step-5-start-using-it)
 8. [Optional: Web chat interface (Open WebUI)](#optional-web-chat-interface-open-webui)
-9. [Optional: Use Nemotron inside Claude Code](#optional-use-nemotron-inside-claude-code)
-10. [Optional: Keep the model loaded](#optional-keep-the-model-loaded)
-11. [Troubleshooting](#troubleshooting)
-12. [Quick reference](#quick-reference)
+9. [Optional: Image generation (ComfyUI + FLUX)](#optional-image-generation-comfyui--flux)
+10. [Optional: Use Nemotron inside Claude Code](#optional-use-nemotron-inside-claude-code)
+11. [Optional: Keep the model loaded](#optional-keep-the-model-loaded)
+12. [Troubleshooting](#troubleshooting)
+13. [Quick reference](#quick-reference)
 
 ---
 
@@ -388,6 +389,163 @@ docker exec open-webui curl -s http://127.0.0.1:11434/api/tags | python3 -c 'imp
 
 ---
 
+## Optional: Image generation (ComfyUI + FLUX)
+
+Nemotron 3.5 is a **language model**. It can *look at* images you upload, but it **cannot create them**. To get pictures in the web chat, add an image model: **FLUX.1-schnell**, run by **ComfyUI**. Open WebUI then lets Nemotron call it as a tool.
+
+```
+You (web chat) → Nemotron decides to make an image → Open WebUI → ComfyUI + FLUX (GPU) → image in the chat
+```
+
+| Item | Details |
+|---|---|
+| **Image model** | FLUX.1-schnell (fp8), Apache 2.0 license, 17.2 GB |
+| **Engine** | ComfyUI, installed in `~/ComfyUI` with its own Python environment |
+| **Speed on DGX Spark** | **~7–10 seconds** per 1024×1024 image (measured) |
+| **Address** | `http://127.0.0.1:8188` (reachable from this computer only) |
+
+> ❌ **Why not Ollama's own image models?** Ollama has experimental image models (such as `x/z-image-turbo`), but on Linux they currently fail with:
+> `Error: this model requires MLX support, but the MLX runtime is not available`
+> They need MLX, an engine originally built for Apple Macs. ComfyUI is the reliable option on NVIDIA hardware.
+
+> 💡 **Also handy:** this repo's [`comfyui/`](comfyui/) folder has the Open WebUI workflow file and an auto-start script used below.
+
+### Step 1: Install ComfyUI
+
+```bash
+git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git ~/ComfyUI
+cd ~/ComfyUI
+python3 -m venv venv
+./venv/bin/pip install --upgrade pip
+./venv/bin/pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130
+./venv/bin/pip install -r requirements.txt
+```
+
+> ℹ️ The `cu130` PyTorch build matches the DGX Spark's CUDA 13. This step downloads a few GB and takes about 10–15 minutes.
+
+Check that PyTorch can use the GPU:
+
+```bash
+~/ComfyUI/venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+Expected output, similar to: `2.14.1+cu130 True NVIDIA GB10`
+
+### Step 2: Download the FLUX.1-schnell model (17.2 GB)
+
+```bash
+cd ~/ComfyUI/models/checkpoints
+curl -fL -C - --retry 20 --retry-all-errors -o flux1-schnell-fp8.safetensors \
+  https://huggingface.co/Comfy-Org/Flux-1-Schnell/resolve/main/flux1-schnell-fp8.safetensors
+```
+
+> ⏱️ About **45 minutes** at ~6–7 MB/s. If it's interrupted, **rerun the same command** and it resumes (`-C -`).
+> The final file should be exactly **17,236,328,572 bytes**: `ls -l flux1-schnell-fp8.safetensors`
+
+### Step 3: Start ComfyUI and make it start automatically
+
+Download this repo's [`comfyui/install-comfyui-service.sh`](comfyui/install-comfyui-service.sh) and run it **as your normal user** (it asks for your sudo password):
+
+```bash
+bash install-comfyui-service.sh
+```
+
+It creates a `comfyui` system service that listens only on `127.0.0.1:8188`, restarts if it crashes, and starts at boot. When it finishes it prints `OK: ComfyUI is running…`.
+
+> **Just want to test first?** Run it by hand instead (it stops when you close the terminal):
+> ```bash
+> cd ~/ComfyUI && ./venv/bin/python main.py --listen 127.0.0.1 --port 8188
+> ```
+
+You can open ComfyUI's own interface at **http://localhost:8188**, though you don't need it for chatting.
+
+### Step 4: Connect ComfyUI to Open WebUI
+
+Download this repo's workflow file [`comfyui/flux-schnell-openwebui-workflow.json`](comfyui/flux-schnell-openwebui-workflow.json). It contains the right FLUX settings: **4 steps, cfg 1.0, euler sampler, simple scheduler**. Open WebUI's built-in default workflow is made for older Stable Diffusion models and gives poor results with FLUX.
+
+These steps are for **Open WebUI 0.13.x**, which adds image services as **connections**. Older versions instead have an "Image Generation Engine" dropdown.
+
+1. Go to **Admin Panel → Settings → Images** (the page may be titled "Images & Videos") and click **Add Connection**.
+2. Fill in the connection:
+
+| Field | Value |
+|---|---|
+| **Connection Type** | `ComfyUI` |
+| **Name** | `FLUX` (any name) |
+| **URL** | `http://127.0.0.1:8188`, then click **Verify Connection** and expect "Server connection verified" |
+| **Auth** | `None` |
+| **Generation Workflow** | Upload `flux-schnell-openwebui-workflow.json` |
+| **Model IDs** | `flux1-schnell-fp8.safetensors` (or leave empty, since the workflow already names it) |
+| **Image Size** | `1024x1024` |
+| **Steps** | `4` |
+| **Edit Workflow** | Leave empty, and switch off the **image edit** capability, since it isn't set up |
+
+3. Fill in the **workflow node IDs**. ⚠️ **These boxes take node numbers from the workflow file, not sizes or step counts:**
+
+| Row (type / key) | Node ID |
+|---|---|
+| prompt / `text` | **6** |
+| model / `ckpt_name` | **4** |
+| width / `width` | **5** |
+| height / `height` | **5** |
+| steps / `steps` | **3** |
+| seed / `seed` | **3** |
+
+4. Click **Save** in the connection window.
+5. Back on the Images page, switch **Image Generation** to **ON**, leave the default generation model as **First available** (or pick `flux1-schnell-fp8.safetensors`), and click **Save**.
+
+#### What the node IDs mean
+
+ComfyUI builds an image with a chain of steps called **nodes**. The node IDs tell Open WebUI which node to fill with which value:
+
+```
+ [4] Load model ─────┬───────────────┬────────────────────────────┐
+                     ▼               ▼                            │
+          [6] Your prompt    [7] Negative prompt (unused)         │
+                     │               │                            │
+                     ▼               ▼                            ▼
+ [5] Blank canvas ─▶ [3] Sampler (steps, seed) ─▶ [8] Decode ─▶ [9] Save image
+     (width/height)
+```
+
+**Steps** is how many clean-up passes the sampler makes, turning random noise into the picture. FLUX.1-*schnell* ("fast" in German) is trained to finish in **4 steps**: fewer looks unfinished, and more adds time without improving the image.
+
+### Step 5: Generate an image in the chat
+
+1. Click **New Chat** and choose **nemotron-3.5-bolt**.
+2. Click **+** in the message box and switch on **Image**.
+3. Send something like:
+   > *Generate an image of a red brake caliper on a sports car wheel, studio lighting*
+
+The picture appears in the chat after ~7–10 seconds. Copies are also saved in `~/ComfyUI/output/`.
+
+> 💡 **Have Image on by default:** go to **Admin Panel → Settings → Models**, edit **nemotron-3.5-bolt**, tick **Image Generation** under **Default Features**, and click **Save**.
+
+> ⚠️ **Image models are bad at exact counts.** Asking for "13 eggs" gives a good-looking picture with *roughly* 13 eggs.
+
+### Image generation troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Nemotron says *"I don't have image generation capabilities"* and offers a prompt for Midjourney or DALL·E | **Image** isn't switched on for this chat | In a **new chat**, click **+** and switch on **Image** |
+| Nemotron says the image service *"is returning an error"* | Check the Open WebUI log: `docker logs --since 10m open-webui 2>&1 \| grep -A3 generate_image` | See the next rows |
+| Log shows `KeyError: '1024'` (or another number) | A size or step value was typed into a **node ID** box | Set the node IDs to 6 / 4 / 5 / 5 / 3 / 3 as in Step 4 |
+| Still says *"technical issues"* after you fixed the settings | You reused the **old chat**, so Nemotron remembered the earlier failures and didn't retry | Start a **New Chat** |
+| *Verify Connection* fails | ComfyUI isn't running | `sudo systemctl status comfyui`, or `journalctl -u comfyui -n 50` |
+| No "Image Generation Engine" dropdown | Open WebUI 0.13+ uses **connections** instead | Use **Add Connection** (Step 4) |
+
+### Managing ComfyUI
+
+| Task | Command |
+|---|---|
+| Status | `sudo systemctl status comfyui` |
+| Stop / start / restart | `sudo systemctl stop comfyui` / `start` / `restart` |
+| Live logs | `journalctl -u comfyui -f` |
+| Disable auto-start | `sudo systemctl disable --now comfyui` |
+| Update ComfyUI | `cd ~/ComfyUI && git pull && ./venv/bin/pip install -r requirements.txt && sudo systemctl restart comfyui` |
+
+---
+
 ## Optional: Use Nemotron inside Claude Code
 
 Claude Code can use Nemotron as its model instead of Claude, so your code and prompts stay on your machine.
@@ -541,6 +699,11 @@ docker start open-webui          # start
 docker stop open-webui           # stop
 docker logs -f open-webui        # logs
 
+# Image generation (ComfyUI): http://localhost:8188
+sudo systemctl status comfyui    # status
+sudo systemctl restart comfyui   # restart
+journalctl -u comfyui -f         # logs
+
 # Service control
 systemctl status ollama
 sudo systemctl restart ollama
@@ -567,5 +730,8 @@ journalctl -u ollama -f
 | OS kernel | Linux 6.17 (NVIDIA), aarch64 |
 | NVIDIA driver / CUDA | 580.142 / 13.0 |
 | Ollama | 0.40.21 |
+| Open WebUI | 0.13.5 |
+| ComfyUI / PyTorch | 0.47.0 / 2.14.1+cu130 |
+| Image model | FLUX.1-schnell fp8 (`flux1-schnell-fp8.safetensors`) |
 | Model | `nemotron-3.5-bolt:latest` (ID `d6d3deeca271`) |
 | Tested on | December 2026 |
