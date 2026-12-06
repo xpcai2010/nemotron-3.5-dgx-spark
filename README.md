@@ -444,18 +444,93 @@ curl -fL -C - --retry 20 --retry-all-errors -o flux1-schnell-fp8.safetensors \
 
 ### Step 3: Start ComfyUI and make it start automatically
 
-Download this repo's [`comfyui/install-comfyui-service.sh`](comfyui/install-comfyui-service.sh) and run it **as your normal user** (it asks for your sudo password):
+If you start ComfyUI by hand in a terminal, or from a tool like Claude Code, it **stops when that terminal or session closes**, and image generation in the chat stops working. Setting it up as a **system service** keeps it running in the background, starts it at boot, and restarts it if it crashes, just like Ollama and Open WebUI.
+
+#### 3a. Quick test (optional)
+
+To check that ComfyUI starts before making it permanent:
 
 ```bash
+cd ~/ComfyUI && ./venv/bin/python main.py --listen 127.0.0.1 --port 8188
+```
+
+Wait for `To see the GUI go to: http://127.0.0.1:8188`, then press **Ctrl + C** to stop it.
+
+#### 3b. Install the auto-start service (recommended: the script)
+
+Download the script from this repo and run it **as your normal user, without `sudo` in front**. It asks for your sudo password when needed:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/xpcai2010/nemotron-3.5-dgx-spark/main/comfyui/install-comfyui-service.sh
 bash install-comfyui-service.sh
 ```
 
-It creates a `comfyui` system service that listens only on `127.0.0.1:8188`, restarts if it crashes, and starts at boot. When it finishes it prints `OK: ComfyUI is running…`.
+What [`install-comfyui-service.sh`](comfyui/install-comfyui-service.sh) does:
 
-> **Just want to test first?** Run it by hand instead (it stops when you close the terminal):
-> ```bash
-> cd ~/ComfyUI && ./venv/bin/python main.py --listen 127.0.0.1 --port 8188
-> ```
+1. Checks that ComfyUI exists in `~/ComfyUI` (with `main.py` and the `venv/` folder).
+2. Writes the service file `/etc/systemd/system/comfyui.service`, which runs ComfyUI **as your user**, listening on **`127.0.0.1:8188` only**.
+3. **Stops any copy of ComfyUI you started by hand**, so the two don't fight over port 8188.
+4. Enables and starts the service (`systemctl enable --now comfyui`).
+5. Waits until ComfyUI responds, then prints:
+   ```
+   OK: ComfyUI is running and will start automatically at boot.
+   ```
+
+> ℹ️ Image generation pauses for about **10–20 seconds** while the script switches from the hand-started copy to the service. That's normal.
+
+> ⚠️ **Don't run it with `sudo bash …`.** The script must know your normal username so the service runs as you; it refuses to run as root.
+
+#### 3c. Or set it up by hand (same result as the script)
+
+<details>
+<summary>Click to show the manual steps</summary>
+
+1. Create the service file. Replace `YOUR_USER` with your Linux username (run `whoami` to see it):
+
+   ```bash
+   sudo tee /etc/systemd/system/comfyui.service >/dev/null <<'EOF'
+   [Unit]
+   Description=ComfyUI image generation server
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   Type=simple
+   User=YOUR_USER
+   WorkingDirectory=/home/YOUR_USER/ComfyUI
+   ExecStart=/home/YOUR_USER/ComfyUI/venv/bin/python main.py --listen 127.0.0.1 --port 8188
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   ```
+
+2. Stop any ComfyUI you started by hand (press **Ctrl + C** in its terminal), then enable and start the service:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now comfyui
+   ```
+
+</details>
+
+#### 3d. Check that it works
+
+```bash
+systemctl is-enabled comfyui      # expected: enabled  (starts at boot)
+systemctl is-active comfyui       # expected: active   (running now)
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8188/system_stats   # expected: 200
+```
+
+And check that Open WebUI can reach it:
+
+```bash
+docker exec open-webui curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8188/system_stats   # expected: 200
+```
+
+> ✅ **Final test:** restart the computer, open http://localhost:3000, and generate an image in a new chat with **Image** switched on. It should work without starting anything by hand.
 
 You can open ComfyUI's own interface at **http://localhost:8188**, though you don't need it for chatting.
 
